@@ -26,7 +26,7 @@ def test_pipeline_persists_financials_and_risk(tmp_path, monkeypatch):
     fake_file.write_text("PDF_BINARY_PLACEHOLDER")
 
     # monkeypatch functions inside pipelines module
-    monkeypatch.setattr(pipelines, "download_file", lambda url: SimpleNamespace(path=fake_file, file_size=1234, content_type="application/pdf", unchanged=False))
+    monkeypatch.setattr(pipelines, "download_file", lambda url, **kwargs: SimpleNamespace(path=fake_file, file_size=1234, content_type="application/pdf", unchanged=False))
 
     # create a fake extraction with pages containing both clause and financial strings
     ExtractionResult = pipelines.extract_pdf.__annotations__.get('return') if hasattr(pipelines.extract_pdf, '__annotations__') else None
@@ -48,10 +48,11 @@ def test_pipeline_persists_financials_and_risk(tmp_path, monkeypatch):
     monkeypatch.setattr(pipelines, "file_sha256", lambda path: "sha-test-123")
     monkeypatch.setattr(pipelines, "text_fingerprint", lambda text: "fp-test-123")
 
-    # stub document detection and classifiers
-    monkeypatch.setattr(pipelines, "detect_document_with_confidence", lambda text, url=None: SimpleNamespace(document_type="loan_agreement", confidence=0.9, as_dict=lambda: {"document_type": "loan_agreement"}))
-    monkeypatch.setattr(pipelines, "classify_document", lambda text: {})
-    monkeypatch.setattr(pipelines, "classify_primary_product", lambda text: None)
+    # Classification is now handled by the ClassificationEngine (the gateway of
+    # the intelligence pipeline). The real rule-based engine returns UNKNOWN for
+    # this synthetic text, which leaves the item-provided document_type intact —
+    # so no stubbing is needed here. This test focuses on financial/clause/risk
+    # persistence, not classification.
 
     # run pipeline
     pipeline = pipelines.DocumentPipeline()

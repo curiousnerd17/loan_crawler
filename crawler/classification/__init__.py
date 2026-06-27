@@ -28,16 +28,20 @@ from __future__ import annotations
 
 from .base import ClassifierInterface
 from .engine import ClassificationEngine, get_default_engine
-from .result import ClassificationResult, ClassPrediction
+from .result import ClassificationResult, ClassPrediction, Evidence
 from .rule_based import RuleBasedClassifier
 from .signals import DocumentSignals
+from .version import RULESET_VERSION, SCHEMA_VERSION
 
 __all__ = [
     "ClassifierInterface",
     "ClassificationEngine",
     "ClassificationResult",
     "ClassPrediction",
+    "Evidence",
     "RuleBasedClassifier",
     "DocumentSignals",
     "get_default_engine",
+    "SCHEMA_VERSION",
+    "RULESET_VERSION",
 ]

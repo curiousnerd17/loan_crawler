@@ -1,3 +1,5 @@
+import os
+
 SCRAPY_SETTINGS = {
     "TWISTED_REACTOR": "twisted.internet.asyncioreactor.AsyncioSelectorReactor",
     "USER_AGENT": "loan-crawler/1.0 (+https://example.com)",
@@ -23,9 +25,19 @@ SCRAPY_SETTINGS = {
     "PLAYWRIGHT_LAUNCH_OPTIONS": {"headless": True},
     "PLAYWRIGHT_BROWSER_TYPE": "chromium",
     "PLAYWRIGHT_DEFAULT_NAVIGATION_TIMEOUT": 30000,
-    "DUPEFILTER_CLASS": "crawler.dupefilters.NormalizedDupeFilter",
+    # PersistentDupeFilter persists the seen-URL set to <JOBDIR>/requests.seen so
+    # resumed crawls do not re-fetch already-visited URLs.  With no JOBDIR it
+    # behaves identically to the previous in-memory NormalizedDupeFilter, so this
+    # is backward compatible; set the CRAWL_JOBDIR env var to enable resumability.
+    "DUPEFILTER_CLASS": "crawler.dupefilters.PersistentDupeFilter",
     "ITEM_PIPELINES": {
         "crawler.pipelines.DocumentPipeline": 300,
     },
     "LOG_LEVEL": "INFO",
 }
+
+# Opt-in resumable crawl frontier (request queue + dupefilter persistence).
+# Absent by default → unchanged behavior.
+_jobdir = os.environ.get("CRAWL_JOBDIR")
+if _jobdir:
+    SCRAPY_SETTINGS["JOBDIR"] = _jobdir

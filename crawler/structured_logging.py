@@ -49,7 +49,15 @@ def log_event(
     severity: str = "INFO",
     component: str = "crawler",
     details: dict[str, Any] | None = None,
+    commit: bool = True,
 ) -> None:
+    """Emit a structured log line and (optionally) persist a ``CrawlLog`` row.
+
+    ``commit`` defaults to ``True`` for backward compatibility.  Callers that
+    emit several events while building a single transaction (e.g. the document
+    pipeline) pass ``commit=False`` and commit once at the end, avoiding a
+    separate round-trip per log line.
+    """
     logger = get_logger(component)
     logger.log(
         getattr(logging, severity.upper(), logging.INFO),
@@ -68,4 +76,5 @@ def log_event(
             details=details or {},
         )
     )
-    db.commit()
+    if commit:
+        db.commit()

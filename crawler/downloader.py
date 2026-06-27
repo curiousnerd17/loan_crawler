@@ -12,7 +12,7 @@ import time
 import urllib.robotparser
 from dataclasses import dataclass, field
 from pathlib import Path
-from urllib.parse import urlparse
+from urllib.parse import urljoin, urlparse
 
 import requests
 import requests.exceptions
@@ -97,6 +97,14 @@ DEFAULT_HEADERS: dict[str, str] = {
 # Exponential back-off: delay = min(_BACKOFF_MAX, _BACKOFF_BASE * 2**attempt)
 _BACKOFF_BASE = 1.0   # seconds
 _BACKOFF_MAX = 30.0   # seconds ceiling
+
+# Default per-domain politeness delay (seconds) for direct document downloads.
+# 0.0 means "no throttle" so existing/test callers are unaffected; the pipeline
+# passes a positive value so PDF fetches do not hammer a single bank/NBFC host.
+DEFAULT_DOMAIN_DELAY = 0.0
+
+# HTTP status codes that carry a Location header we may follow.
+_REDIRECT_STATUS_CODES: frozenset[int] = frozenset({301, 302, 303, 307, 308})
 
 # ─────────────────────────────── metrics ──────────────────────────────────────
 # Registered in this module (not monitoring.py) to keep it self-contained.
@@ -188,6 +196,42 @@ def _build_session() -> requests.Session:
 
 
 _session: requests.Session = _build_session()
+
+
+# ─────────────────────────── per-domain rate limiter ──────────────────────────
+# Direct document downloads bypass Scrapy's scheduler, so they also bypass
+# DOWNLOAD_DELAY / AUTOTHROTTLE.  This thread-safe limiter re-introduces a minimum
+# spacing between successive requests to the *same* host, regardless of how many
+# worker threads are issuing downloads concurrently.
+
+
+class _DomainRateLimiter:
+    """Enforce a minimum interval between requests to the same domain.
+
+    Thread-safe: the next-allowed timestamp is reserved under a lock so that
+    concurrent callers for one domain queue up rather than all firing at once;
+    the actual sleep happens outside the lock so other domains are unaffected.
+    """
+
+    def __init__(self) -> None:
+        self._next_allowed: dict[str, float] = {}
+        self._lock = threading.Lock()
+
+    def acquire(self, domain: str, delay: float) -> None:
+        if delay <= 0 or not domain:
+            return
+        with self._lock:
+            now = time.monotonic()
+            earliest = self._next_allowed.get(domain, 0.0)
+            start_at = max(now, earliest)
+            self._next_allowed[domain] = start_at + delay
+        wait_for = start_at - time.monotonic()
+        if wait_for > 0:
+            time.sleep(wait_for)
+
+
+_domain_rate_limiter = _DomainRateLimiter()
+
 
 # ─────────────────────────────── data types ───────────────────────────────────
 
@@ -318,6 +362,63 @@ def _is_ssrf_target(hostname: str) -> bool:
     return False
 
 
+class _SSRFRedirectError(Exception):
+    """Raised when an HTTP redirect points at a private/reserved SSRF target."""
+
+    def __init__(self, location: str) -> None:
+        super().__init__(f"Redirect to SSRF target blocked: {location}")
+        self.location = location
+
+
+def _safe_get(
+    session: requests.Session,
+    url: str,
+    *,
+    timeout,
+    headers: dict[str, str],
+    max_redirects: int = MAX_REDIRECTS,
+) -> requests.Response:
+    """GET *url*, following redirects manually with per-hop SSRF re-validation.
+
+    ``requests``' built-in redirect handling would follow a ``Location`` to a
+    private/internal host without re-checking it — defeating the initial SSRF
+    guard (a public URL can 302 to ``http://169.254.169.254/``).  We therefore
+    disable automatic redirects and validate every hop ourselves before
+    following it.
+
+    Raises
+    ------
+    _SSRFRedirectError
+        A redirect target resolves to a private/reserved address.
+    ValueError
+        A redirect target is structurally invalid or uses a bad scheme.
+    requests.exceptions.TooManyRedirects
+        More than *max_redirects* hops were encountered.
+    """
+    current = url
+    for _hop in range(max_redirects + 1):
+        response = session.get(
+            current,
+            timeout=timeout,
+            headers=headers,
+            allow_redirects=False,
+            stream=True,
+        )
+        if response.status_code in _REDIRECT_STATUS_CODES and "location" in response.headers:
+            location = urljoin(current, response.headers["location"])
+            # Release the redirect response's connection before the next hop.
+            response.close()
+            _validate_url(location)
+            if _is_ssrf_target(urlparse(location).hostname or ""):
+                raise _SSRFRedirectError(location)
+            current = normalize_url(location)
+            continue
+        return response
+    raise requests.exceptions.TooManyRedirects(
+        f"Exceeded {max_redirects} redirects starting at {url!r}"
+    )
+
+
 # ─────────────────────────── MIME validation ──────────────────────────────────
 
 
@@ -430,11 +531,12 @@ class RobotsCache:
                 robots_url,
                 timeout=self._fetch_timeout,
                 headers={**DEFAULT_HEADERS, "User-Agent": USER_AGENTS[0]},
+                allow_redirects=False,  # a redirecting robots.txt → treat as absent
             )
             if resp.status_code == 200:
                 parser.parse(resp.text.splitlines())
             else:
-                # Non-200 (404, 403, …) → no rules → fail-open.
+                # Non-200 / redirect (404, 403, 301, …) → no rules → fail-open.
                 parser.allow_all = True
         except Exception:
             # Network error → fail-open.
@@ -490,6 +592,7 @@ def download_file(
     cancel_event: threading.Event | None = None,
     check_robots: bool = False,
     etag_cache: ETagCache | None = None,
+    domain_delay: float = DEFAULT_DOMAIN_DELAY,
 ) -> DownloadResult | None:
     """
     Download *url* and return a :class:`DownloadResult`, or ``None`` on failure.
@@ -519,6 +622,10 @@ def download_file(
         conditional GET.  A 304 Not Modified response returns a
         :class:`DownloadResult` with ``unchanged=True`` rather than ``None``
         so callers can distinguish "unchanged" from "failed".
+    domain_delay:
+        Minimum spacing (seconds) between successive downloads from the same
+        host.  Defaults to ``0.0`` (no throttle) for backward compatibility;
+        the pipeline passes a positive value so document fetches stay polite.
     """
     log = _logger()
 
@@ -572,7 +679,13 @@ def download_file(
             _m_done("robots_blocked")
             return None
 
-    # ── 4. retry loop ─────────────────────────────────────────────────────────
+    # ── 4. per-domain politeness throttle ─────────────────────────────────────
+    # Document downloads bypass Scrapy's DOWNLOAD_DELAY/AUTOTHROTTLE, so re-apply
+    # a minimum spacing per host here.  Done once per call (not per attempt) so
+    # retries/back-off are unaffected.
+    _domain_rate_limiter.acquire(parsed.hostname or "", domain_delay)
+
+    # ── 5. retry loop ─────────────────────────────────────────────────────────
     last_error: Exception | None = None
     t0 = time.monotonic()
 
@@ -602,13 +715,33 @@ def download_file(
                 headers["If-Modified-Since"] = cached["last_modified"]
 
         try:
-            response = _session.get(
-                normalized,
-                timeout=timeout,
-                headers=headers,
-                allow_redirects=True,
-                stream=True,
-            )
+            try:
+                response = _safe_get(
+                    _session,
+                    normalized,
+                    timeout=timeout,
+                    headers=headers,
+                )
+            except _SSRFRedirectError as exc:
+                log.warning(
+                    "Redirect to SSRF target blocked — request suppressed",
+                    extra={
+                        "component": "crawler.downloader",
+                        "details": {"url": normalized, "location": exc.location},
+                    },
+                )
+                _m_done("ssrf_blocked")
+                return None
+            except ValueError as exc:
+                log.warning(
+                    "Invalid redirect target — skipping download",
+                    extra={
+                        "component": "crawler.downloader",
+                        "details": {"url": normalized, "reason": str(exc)},
+                    },
+                )
+                _m_done("invalid_url")
+                return None
 
             # ── 304 Not Modified ───────────────────────────────────────────
             # Must be handled before _classify_status(), which would otherwise
@@ -735,9 +868,12 @@ def download_file(
             final_url = normalize_url(response.url or normalized)
 
             # ── update ETag cache for future incremental requests ─────────
+            # Key by the *request* URL (``normalized``), not the post-redirect
+            # ``final_url``, so the next crawl's lookup — which also uses the
+            # request URL — hits the cache even when the URL redirects.
             if etag_cache is not None:
                 etag_cache.update(
-                    final_url,
+                    normalized,
                     etag=response.headers.get("ETag"),
                     last_modified=response.headers.get("Last-Modified"),
                 )
