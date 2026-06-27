@@ -8,7 +8,11 @@ __pycache__/
 venv/
 env/
 
-# Test artifacts
+# Environment
+.env
+.env.*
+
+# Pytest
 .pytest_cache/
 .coverage
 htmlcov/
@@ -17,14 +21,22 @@ htmlcov/
 storage/logs/
 *.log
 
+# Runtime data
+storage/raw/
+storage/tmp/
+storage/cache/
+
+# Playwright
+playwright-report/
+
 # IDE
 .vscode/
 .idea/
 
 # OS
-.DS_Store
 Thumbs.db
+.DS_Store
 
-# Local database
+# Local databases
 *.db
 *.sqlite
