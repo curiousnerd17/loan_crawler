@@ -1,0 +1,35 @@
+scrapy==2.11.2
+scrapy-playwright==0.0.34
+
+playwright==1.52.0
+
+aiofiles
+beautifulsoup4
+pymupdf
+pdfplumber
+sqlalchemy
+psycopg2-binary
+python-dotenv
+tldextract
+rapidfuzz
+requests
+numpy
+
+# API and vector
+fastapi
+uvicorn[standard]
+sentence-transformers
+qdrant-client
+python-multipart
+alembic
+# OCR (optional, may require system deps)
+paddleocr
+pytesseract
+Pillow
+
+# Monitoring
+prometheus-client
+
+# Testing
+pytest
+pytest-cov

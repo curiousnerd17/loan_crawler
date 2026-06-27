@@ -1,0 +1,272 @@
+[
+  {
+    "name": "SBI",
+    "category": "public_sector_banks",
+    "institution_type": "bank",
+    "homepage_url": "https://www.sbi.co.in",
+    "crawl_priority": 100,
+    "requires_js": false
+  },
+  {
+    "name": "PNB",
+    "category": "public_sector_banks",
+    "institution_type": "bank",
+    "homepage_url": "https://www.pnbindia.in",
+    "crawl_priority": 100,
+    "requires_js": false
+  },
+  {
+    "name": "Bank of Baroda",
+    "category": "public_sector_banks",
+    "institution_type": "bank",
+    "homepage_url": "https://www.bankofbaroda.in",
+    "crawl_priority": 100,
+    "requires_js": false
+  },
+  {
+    "name": "Canara Bank",
+    "category": "public_sector_banks",
+    "institution_type": "bank",
+    "homepage_url": "https://canarabank.com",
+    "crawl_priority": 100,
+    "requires_js": false
+  },
+  {
+    "name": "Union Bank",
+    "category": "public_sector_banks",
+    "institution_type": "bank",
+    "homepage_url": "https://www.unionbankofindia.co.in",
+    "crawl_priority": 100,
+    "requires_js": false
+  },
+  {
+    "name": "Indian Bank",
+    "category": "public_sector_banks",
+    "institution_type": "bank",
+    "homepage_url": "https://www.indianbank.in",
+    "crawl_priority": 100,
+    "requires_js": false
+  },
+  {
+    "name": "Bank of India",
+    "category": "public_sector_banks",
+    "institution_type": "bank",
+    "homepage_url": "https://www.bankofindia.co.in",
+    "crawl_priority": 100,
+    "requires_js": false
+  },
+  {
+    "name": "HDFC",
+    "category": "private_banks",
+    "institution_type": "bank",
+    "homepage_url": "https://www.hdfcbank.com",
+    "crawl_priority": 100,
+    "requires_js": false
+  },
+  {
+    "name": "ICICI",
+    "category": "private_banks",
+    "institution_type": "bank",
+    "homepage_url": "https://www.icicibank.com",
+    "crawl_priority": 100,
+    "requires_js": false
+  },
+  {
+    "name": "Axis",
+    "category": "private_banks",
+    "institution_type": "bank",
+    "homepage_url": "https://www.axisbank.com",
+    "crawl_priority": 100,
+    "requires_js": false
+  },
+  {
+    "name": "Kotak",
+    "category": "private_banks",
+    "institution_type": "bank",
+    "homepage_url": "https://www.kotak.com",
+    "crawl_priority": 100,
+    "requires_js": false
+  },
+  {
+    "name": "IndusInd",
+    "category": "private_banks",
+    "institution_type": "bank",
+    "homepage_url": "https://www.indusind.com",
+    "crawl_priority": 100,
+    "requires_js": false
+  },
+  {
+    "name": "Yes Bank",
+    "category": "private_banks",
+    "institution_type": "bank",
+    "homepage_url": "https://www.yesbank.in",
+    "crawl_priority": 100
+  },
+  {
+    "name": "AU Small Finance Bank",
+    "category": "small_finance_banks",
+    "institution_type": "small_finance_bank",
+    "homepage_url": "https://www.aubank.in",
+    "crawl_priority": 90,
+    "requires_js": false
+  },
+  {
+    "name": "Equitas",
+    "category": "small_finance_banks",
+    "institution_type": "small_finance_bank",
+    "homepage_url": "https://www.equitasbank.com",
+    "crawl_priority": 90,
+    "requires_js": false
+  },
+  {
+    "name": "Ujjivan",
+    "category": "small_finance_banks",
+    "institution_type": "small_finance_bank",
+    "homepage_url": "https://www.ujjivan.com",
+    "crawl_priority": 90,
+    "requires_js": false
+  },
+  {
+    "name": "Jana",
+    "category": "small_finance_banks",
+    "institution_type": "small_finance_bank",
+    "homepage_url": "https://www.janabank.com",
+    "crawl_priority": 90,
+    "requires_js": false
+  },
+  {
+    "name": "ESAF",
+    "category": "small_finance_banks",
+    "institution_type": "small_finance_bank",
+    "homepage_url": "https://www.esafbank.com",
+    "crawl_priority": 90,
+    "requires_js": false
+  },
+  {
+    "name": "Airtel Payments Bank",
+    "category": "payment_banks",
+    "institution_type": "payment_bank",
+    "homepage_url": "https://www.airtel.in/bank",
+    "crawl_priority": 80,
+    "requires_js": false
+  },
+  {
+    "name": "India Post Payments Bank",
+    "category": "payment_banks",
+    "institution_type": "payment_bank",
+    "homepage_url": "https://www.ippbonline.com",
+    "crawl_priority": 80,
+    "requires_js": false
+  },
+  {
+    "name": "Bajaj Finance",
+    "category": "nbfcs",
+    "institution_type": "nbfc",
+    "homepage_url": "https://www.bajajfinserv.in",
+    "crawl_priority": 100,
+    "requires_js": false
+  },
+  {
+    "name": "Tata Capital",
+    "category": "nbfcs",
+    "institution_type": "nbfc",
+    "homepage_url": "https://www.tatacapital.com",
+    "crawl_priority": 100,
+    "requires_js": false
+  },
+  {
+    "name": "Shriram Finance",
+    "category": "nbfcs",
+    "institution_type": "nbfc",
+    "homepage_url": "https://www.shriramfinance.in",
+    "crawl_priority": 100,
+    "requires_js": false
+  },
+  {
+    "name": "Mahindra Finance",
+    "category": "nbfcs",
+    "institution_type": "nbfc",
+    "homepage_url": "https://www.mahindrafinance.com",
+    "crawl_priority": 100,
+    "requires_js": false
+  },
+  {
+    "name": "Muthoot Finance",
+    "category": "nbfcs",
+    "institution_type": "nbfc",
+    "homepage_url": "https://www.muthootfinance.com",
+    "crawl_priority": 100,
+    "requires_js": false
+  },
+  {
+    "name": "Manappuram Finance",
+    "category": "nbfcs",
+    "institution_type": "nbfc",
+    "homepage_url": "https://www.manappuram.com",
+    "crawl_priority": 100,
+    "requires_js": false
+  },
+  {
+    "name": "L&T Finance",
+    "category": "nbfcs",
+    "institution_type": "nbfc",
+    "homepage_url": "https://www.ltfinance.com",
+    "crawl_priority": 100,
+    "requires_js": false
+  },
+  {
+    "name": "Aditya Birla Finance",
+    "category": "nbfcs",
+    "institution_type": "nbfc",
+    "homepage_url": "https://www.adityabirlacapital.com",
+    "crawl_priority": 100,
+    "requires_js": false
+  },
+  {
+    "name": "Poonawalla Fincorp",
+    "category": "nbfcs",
+    "institution_type": "nbfc",
+    "homepage_url": "https://poonawallafincorp.com",
+    "crawl_priority": 100
+  },
+  {
+    "name": "Navi",
+    "category": "digital_lenders",
+    "institution_type": "digital_lender",
+    "homepage_url": "https://navi.com",
+    "crawl_priority": 95,
+    "requires_js": true
+  },
+  {
+    "name": "MoneyView",
+    "category": "digital_lenders",
+    "institution_type": "digital_lender",
+    "homepage_url": "https://moneyview.in",
+    "crawl_priority": 95,
+    "requires_js": false
+  },
+  {
+    "name": "KreditBee",
+    "category": "digital_lenders",
+    "institution_type": "digital_lender",
+    "homepage_url": "https://www.kreditbee.in",
+    "crawl_priority": 95,
+    "requires_js": false
+  },
+  {
+    "name": "CASHe",
+    "category": "digital_lenders",
+    "institution_type": "digital_lender",
+    "homepage_url": "https://www.cashe.co.in",
+    "crawl_priority": 95,
+    "requires_js": false
+  },
+  {
+    "name": "PaySense",
+    "category": "digital_lenders",
+    "institution_type": "digital_lender",
+    "homepage_url": "https://www.gopaysense.com",
+    "crawl_priority": 95,
+    "requires_js": false
+  }
+]
