@@ -1,0 +1,26 @@
+{
+  "_comment": "RBI mapping config (requirement 6). NOT hardcoded in Python — edit here to change mandatory-clause policy. document_type keys align with the frozen Classification engine's canonical document types.",
+  "framework": "RBI Fair Practices Code & Master Directions (Digital Lending, KFS, Penal Charges)",
+  "references": {
+    "INTEREST": "FPC §2 — Interest-rate transparency",
+    "PENAL_INTEREST": "RBI Penal Charges Directions 2023 §2",
+    "EMI": "KFS Annexure — Repayment schedule",
+    "REPAYMENT": "KFS Annexure — Repayment schedule",
+    "PROCESSING_FEE": "KFS — All-inclusive cost / APR",
+    "CHARGES": "FPC §2 — Schedule of charges",
+    "PREPAYMENT": "FPC §6 — Prepayment / part-payment",
+    "FORECLOSURE": "FPC §6 — Foreclosure charges",
+    "RECOVERY": "FPC §5 — Recovery & repossession",
+    "INSURANCE": "FPC — Insurance disclosure",
+    "SECURITY": "Loan Agreement — Security / charge",
+    "DEFAULT": "Loan Agreement — Events of default",
+    "JURISDICTION": "Loan Agreement — Governing law",
+    "RBI_MANDATORY": "RBI Master Direction"
+  },
+  "mandatory_clauses": {
+    "KFS": ["INTEREST", "PENAL_INTEREST", "PROCESSING_FEE", "EMI", "REPAYMENT", "PREPAYMENT", "FORECLOSURE", "CHARGES"],
+    "MITC": ["INTEREST", "PENAL_INTEREST", "CHARGES", "RECOVERY", "INSURANCE", "PREPAYMENT", "FORECLOSURE", "SECURITY"],
+    "LOAN_AGREEMENT": ["INTEREST", "DEFAULT", "SECURITY", "RECOVERY", "JURISDICTION", "PREPAYMENT", "FORECLOSURE"],
+    "SANCTION_LETTER": ["INTEREST", "EMI", "PROCESSING_FEE", "CHARGES", "REPAYMENT"]
+  }
+}

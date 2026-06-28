@@ -1,0 +1,130 @@
+{
+  "_comment": "Canonical clause rules: synonyms drive normalization (req 3), patterns drive classification (req 2). Patterns are regex matched against normalized (lowercased, de-hyphenated) text. weight is the base confidence for a match.",
+  "clause_types": {
+    "INTEREST": {
+      "synonyms": ["interest rate", "rate of interest", "annual interest", "annual percentage rate", "interest per annum"],
+      "patterns": ["rate of interest", "interest rate", "\\bapr\\b", "annual percentage rate", "interest\\s+per\\s+annum"],
+      "weight": 0.9
+    },
+    "PENAL_INTEREST": {
+      "synonyms": ["penal interest", "penal charges", "penalty interest", "late payment fee", "late payment charges", "delay charges", "default interest", "overdue interest", "overdue charges"],
+      "patterns": ["penal\\s+(?:interest|charges?)", "penalty\\s+interest", "late\\s+payment\\s+(?:fee|charges?)", "delay\\s+charges?", "default\\s+interest", "overdue\\s+(?:interest|charges?)"],
+      "weight": 0.95
+    },
+    "EMI": {
+      "synonyms": ["emi", "equated monthly installment", "equated monthly instalment", "monthly installment", "monthly instalment"],
+      "patterns": ["\\bemi\\b", "equated\\s+monthly\\s+instal", "monthly\\s+instal(?:l)?ment"],
+      "weight": 0.9
+    },
+    "REPAYMENT": {
+      "synonyms": ["repayment", "repayment schedule", "loan tenure", "repayment tenure", "amortization schedule", "number of installments"],
+      "patterns": ["repayment(?:\\s+schedule|\\s+tenure)?", "\\btenure\\b", "amorti[sz]ation", "number\\s+of\\s+instal"],
+      "weight": 0.85
+    },
+    "FORECLOSURE": {
+      "synonyms": ["foreclosure", "foreclosure charges", "premature closure", "pre-closure charges", "early closure"],
+      "patterns": ["fore\\s*closure", "premature\\s+closure", "pre[-\\s]?closure"],
+      "weight": 0.92
+    },
+    "PREPAYMENT": {
+      "synonyms": ["prepayment", "part payment", "part prepayment", "prepayment charges", "partial prepayment"],
+      "patterns": ["pre[-\\s]?payment", "part[-\\s]?payment", "partial\\s+prepayment"],
+      "weight": 0.9
+    },
+    "PROCESSING_FEE": {
+      "synonyms": ["processing fee", "processing charges", "login fee", "application fee"],
+      "patterns": ["processing\\s+(?:fee|charges?)", "login\\s+fee", "application\\s+fee"],
+      "weight": 0.92
+    },
+    "CHARGES": {
+      "synonyms": ["fees and charges", "schedule of charges", "service charges", "other charges", "bounce charges", "cheque return charges", "statement charges"],
+      "patterns": ["schedule\\s+of\\s+charges", "fees?\\s+and\\s+charges", "service\\s+charges", "bounce\\s+charges", "cheque\\s+return\\s+charges", "other\\s+charges"],
+      "weight": 0.8
+    },
+    "INSURANCE": {
+      "synonyms": ["insurance", "insurance premium", "credit life insurance", "loan insurance", "insurance cover"],
+      "patterns": ["insurance\\s+(?:premium|cover|policy)", "credit\\s+life\\s+insurance", "\\binsurance\\b"],
+      "weight": 0.85
+    },
+    "DEFAULT": {
+      "synonyms": ["default", "event of default", "events of default", "default in payment"],
+      "patterns": ["events?\\s+of\\s+default", "default\\s+in\\s+payment", "\\bdefault\\b"],
+      "weight": 0.8
+    },
+    "DELAY": {
+      "synonyms": ["grace period", "delay in disbursement", "delay in repayment", "delayed payment period"],
+      "patterns": ["grace\\s+period", "delay\\s+in\\s+(?:disbursement|repayment|payment)"],
+      "weight": 0.82
+    },
+    "SECURITY": {
+      "synonyms": ["security interest", "hypothecation", "mortgage", "pledge", "charge over assets"],
+      "patterns": ["security\\s+interest", "hypotheca", "\\bmortgage\\b", "\\bpledge\\b", "charge\\s+over"],
+      "weight": 0.85
+    },
+    "COLLATERAL": {
+      "synonyms": ["collateral", "collateral security", "secured asset", "underlying asset"],
+      "patterns": ["collateral", "secured\\s+asset"],
+      "weight": 0.85
+    },
+    "GUARANTOR": {
+      "synonyms": ["guarantor", "guarantee", "personal guarantee", "surety"],
+      "patterns": ["guarantor", "personal\\s+guarantee", "\\bsurety\\b"],
+      "weight": 0.85
+    },
+    "ARBITRATION": {
+      "synonyms": ["arbitration", "sole arbitrator", "arbitral tribunal", "dispute resolution"],
+      "patterns": ["arbitrat", "dispute\\s+resolution"],
+      "weight": 0.88
+    },
+    "JURISDICTION": {
+      "synonyms": ["jurisdiction", "governing law", "courts of", "subject to the jurisdiction"],
+      "patterns": ["jurisdiction", "governing\\s+law", "courts?\\s+of\\b"],
+      "weight": 0.88
+    },
+    "PRIVACY": {
+      "synonyms": ["privacy policy", "data protection", "personal data", "data privacy"],
+      "patterns": ["privacy\\s+policy", "data\\s+protection", "personal\\s+data", "data\\s+privacy"],
+      "weight": 0.85
+    },
+    "CONSENT": {
+      "synonyms": ["consent", "i/we agree", "i agree", "explicit consent", "borrower consent"],
+      "patterns": ["\\bconsent\\b", "i\\s*/\\s*we\\s+(?:agree|consent)", "explicit\\s+consent"],
+      "weight": 0.8
+    },
+    "RECOVERY": {
+      "synonyms": ["recovery", "recovery process", "recovery proceedings", "repossession"],
+      "patterns": ["recovery\\s+(?:process|proceedings|agent)", "repossess", "\\brecovery\\b"],
+      "weight": 0.82
+    },
+    "COLLECTION": {
+      "synonyms": ["collection agent", "debt collection", "collection practices"],
+      "patterns": ["collection\\s+(?:agent|practices|process)", "debt\\s+collection"],
+      "weight": 0.82
+    },
+    "NACH": {
+      "synonyms": ["nach", "national automated clearing house", "nach mandate"],
+      "patterns": ["\\bnach\\b", "national\\s+automated\\s+clearing"],
+      "weight": 0.9
+    },
+    "ECS": {
+      "synonyms": ["ecs", "electronic clearing service", "auto debit", "ecs mandate"],
+      "patterns": ["\\becs\\b", "electronic\\s+clearing\\s+service", "auto[\\s-]?debit"],
+      "weight": 0.9
+    },
+    "KFS_MANDATORY": {
+      "synonyms": ["key facts statement", "key fact statement", "kfs"],
+      "patterns": ["key\\s+facts?\\s+statement", "\\bkfs\\b"],
+      "weight": 0.85
+    },
+    "MITC_MANDATORY": {
+      "synonyms": ["most important terms and conditions", "most important terms", "mitc"],
+      "patterns": ["most\\s+important\\s+terms", "\\bmitc\\b"],
+      "weight": 0.85
+    },
+    "RBI_MANDATORY": {
+      "synonyms": ["reserve bank of india", "rbi guidelines", "rbi master direction", "fair practices code"],
+      "patterns": ["reserve\\s+bank\\s+of\\s+india", "fair\\s+practices?\\s+code", "rbi\\s+(?:guidelines|master\\s+direction)"],
+      "weight": 0.8
+    }
+  }
+}
