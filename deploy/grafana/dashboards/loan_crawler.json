@@ -1,0 +1,67 @@
+{
+  "annotations": { "list": [] },
+  "editable": true,
+  "schemaVersion": 39,
+  "title": "Loan Document Intelligence",
+  "tags": ["loan-crawler"],
+  "time": { "from": "now-6h", "to": "now" },
+  "refresh": "30s",
+  "templating": { "list": [] },
+  "panels": [
+    {
+      "id": 1,
+      "title": "API up",
+      "type": "stat",
+      "datasource": { "type": "prometheus", "uid": "prometheus" },
+      "gridPos": { "h": 5, "w": 6, "x": 0, "y": 0 },
+      "targets": [{ "expr": "up{job=\"loan-api\"}", "legendFormat": "api" }]
+    },
+    {
+      "id": 2,
+      "title": "Known institutions",
+      "type": "stat",
+      "datasource": { "type": "prometheus", "uid": "prometheus" },
+      "gridPos": { "h": 5, "w": 6, "x": 6, "y": 0 },
+      "targets": [{ "expr": "loancrawler_institutions_total" }]
+    },
+    {
+      "id": 3,
+      "title": "Documents processed (rate/min)",
+      "type": "timeseries",
+      "datasource": { "type": "prometheus", "uid": "prometheus" },
+      "gridPos": { "h": 5, "w": 12, "x": 12, "y": 0 },
+      "targets": [{ "expr": "rate(loancrawler_documents_processed_total[5m]) * 60", "legendFormat": "docs/min" }]
+    },
+    {
+      "id": 4,
+      "title": "Processing latency p95 (s)",
+      "type": "timeseries",
+      "datasource": { "type": "prometheus", "uid": "prometheus" },
+      "gridPos": { "h": 7, "w": 12, "x": 0, "y": 5 },
+      "targets": [{
+        "expr": "histogram_quantile(0.95, sum(rate(loancrawler_processing_latency_seconds_bucket[5m])) by (le))",
+        "legendFormat": "p95"
+      }]
+    },
+    {
+      "id": 5,
+      "title": "Failures (rate/min)",
+      "type": "timeseries",
+      "datasource": { "type": "prometheus", "uid": "prometheus" },
+      "gridPos": { "h": 7, "w": 12, "x": 12, "y": 5 },
+      "targets": [
+        { "expr": "sum(rate(loancrawler_ocr_failures_total[5m])) * 60", "legendFormat": "ocr" },
+        { "expr": "sum(rate(loancrawler_extraction_failures_total[5m])) * 60", "legendFormat": "extraction" },
+        { "expr": "sum(rate(loancrawler_crawl_failures_total[5m])) * 60", "legendFormat": "crawl" }
+      ]
+    },
+    {
+      "id": 6,
+      "title": "Extracted financial fields (rate/min by field)",
+      "type": "timeseries",
+      "datasource": { "type": "prometheus", "uid": "prometheus" },
+      "gridPos": { "h": 7, "w": 24, "x": 0, "y": 12 },
+      "targets": [{ "expr": "sum by (field_name) (rate(loancrawler_extraction_counts_total[5m])) * 60", "legendFormat": "{{field_name}}" }]
+    }
+  ]
+}

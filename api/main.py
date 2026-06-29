@@ -1,18 +1,20 @@
 from __future__ import annotations
 
+import hmac
+import os
 import subprocess
 import sys
 from pathlib import Path
 from typing import List
 
-from fastapi import Depends, FastAPI, HTTPException, Query
+from fastapi import Depends, FastAPI, Header, HTTPException, Query
 from sqlalchemy import text
 from sqlalchemy.orm import Session
 
 from api import crud, schemas
 from database.session import SessionLocal, get_db, init_db
 from monitoring import metrics_response
-from fastapi.responses import Response
+from fastapi.responses import JSONResponse, Response
 
 PROJECT_ROOT = Path(__file__).resolve().parents[1]
 
@@ -45,6 +47,42 @@ def health():
         return {"status": "error", "service": "loan-document-intelligence", "error": str(exc)}
 
 
+@app.get("/health/live")
+def liveness():
+    """Liveness probe — the process is up and serving. Intentionally checks no
+    external dependency, so an orchestrator restarts the container only when the
+    app itself is wedged (not when a backing service is briefly unavailable)."""
+    return {"status": "alive", "service": "loan-document-intelligence"}
+
+
+@app.get("/health/ready")
+def readiness():
+    """Readiness probe — the service can serve traffic. Gates on the database
+    (required); Qdrant is reported best-effort but does not fail readiness because
+    semantic search degrades gracefully to SQL search. Returns 503 when not ready so
+    load balancers / orchestrators hold traffic."""
+    checks: dict = {}
+    ready = True
+    try:
+        db = SessionLocal()
+        db.execute(text("SELECT 1"))
+        db.close()
+        checks["database"] = "ok"
+    except Exception as exc:
+        checks["database"] = f"error: {exc}"
+        ready = False
+    try:
+        from vector.qdrant_client import _client
+
+        _client().get_collections()
+        checks["qdrant"] = "ok"
+    except Exception as exc:
+        checks["qdrant"] = f"unavailable: {exc}"  # non-fatal (search degrades to SQL)
+
+    payload = {"status": "ready" if ready else "not_ready", "checks": checks}
+    return payload if ready else JSONResponse(status_code=503, content=payload)
+
+
 def _crawler_command(request: schemas.CrawlRequest) -> list[str]:
     command = [sys.executable, "main.py", "--max-pages", str(request.max_pages)]
     if request.start_url:
@@ -54,8 +92,28 @@ def _crawler_command(request: schemas.CrawlRequest) -> list[str]:
     return command
 
 
+def require_api_key(x_api_key: str | None = Header(default=None, alias="X-API-Key")) -> None:
+    """Optional API-key gate for mutating endpoints.
+
+    Configuration-driven and read at request time:
+    * ``API_KEY`` unset/empty → authentication is disabled (development behavior
+      preserved unchanged).
+    * ``API_KEY`` set → the request must present a matching ``X-API-Key`` header,
+      otherwise ``401``. Compared in constant time to avoid timing leaks.
+    """
+    configured = os.getenv("API_KEY")
+    if not configured:
+        return
+    if not x_api_key or not hmac.compare_digest(x_api_key, configured):
+        raise HTTPException(status_code=401, detail="Invalid or missing API key")
+
+
 @app.post("/crawl", response_model=schemas.CrawlJobOut)
-def trigger_crawl(request: schemas.CrawlRequest, db: Session = Depends(get_db)):
+def trigger_crawl(
+    request: schemas.CrawlRequest,
+    db: Session = Depends(get_db),
+    _auth: None = Depends(require_api_key),
+):
     payload = request.model_dump() if hasattr(request, "model_dump") else request.dict()
     crawl_job = crud.create_crawl_job(db, start_url=request.start_url, request=payload)
     command = _crawler_command(request)
@@ -103,7 +161,10 @@ def document_alerts(id: int, db: Session = Depends(get_db)):
     return {
         "borrower_alerts": details.get("borrower_alerts", []),
         "warnings": details.get("warnings", []),
-        "risk_level": details.get("risk_level") or details.get("level") or risk.risk_level,
+        # Legacy taxonomy at the public boundary; the intelligence level stays in details.
+        "risk_level": crud.to_legacy_risk_level(
+            details.get("risk_level") or details.get("level") or risk.risk_level
+        ),
         "overall_risk_score": details.get("overall_risk_score") or details.get("score") or (risk.score or 0.0),
     }
 
@@ -185,7 +246,21 @@ def list_risks(
     risk_level: str | None = None,
     db: Session = Depends(get_db),
 ):
-    return crud.list_risks(db, limit=limit, risk_level=risk_level)
+    rows = crud.list_risks(db, limit=limit, risk_level=risk_level)
+    # Expose the legacy risk levels at the public boundary; the richer Intelligence
+    # taxonomy is preserved unchanged in each row's ``details`` (incl. its own
+    # ``risk_level``, ``risks``, ``summary``, ``validations``).
+    return [
+        {
+            "id": r.id,
+            "document_version_id": r.document_version_id,
+            "risk_level": crud.to_legacy_risk_level(r.risk_level),
+            "score": r.score,
+            "rationale": r.rationale,
+            "details": r.details,
+        }
+        for r in rows
+    ]
 
 
 @app.get("/search", response_model=List[schemas.SearchResult])

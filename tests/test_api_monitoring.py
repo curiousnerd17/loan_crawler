@@ -154,3 +154,112 @@ def test_graph_endpoint(tmp_path):
     assert body["graph"]["nodes"][0]["id"] == "document:x"
 
     assert client.get("/documents/999999/graph").status_code == 404
+
+
+def test_risk_level_legacy_api_compatibility(tmp_path):
+    """Public API exposes the legacy risk taxonomy while the richer Intelligence
+    taxonomy is preserved internally (in `details`)."""
+    db_file = tmp_path / "test_risk_compat.db"
+    db_session = setup_in_memory_db(f"sqlite:///{db_file}")
+
+    from fastapi.testclient import TestClient
+    import api.main as api_main
+    from database import models
+
+    db_session.init_db()
+    client = TestClient(api_main.app)
+
+    db = db_session.SessionLocal()
+    inst = models.Institution(name="RB", category="bank", institution_type="bank",
+                              domain="rb.example", homepage_url="https://rb.example")
+    db.add(inst); db.commit(); db.refresh(inst)
+    doc = models.Document(institution_id=inst.id, url="https://rb.example/d",
+                          normalized_url="https://rb.example/d", status="downloaded", downloaded=True)
+    db.add(doc); db.commit(); db.refresh(doc)
+    ver = models.DocumentVersion(document_id=doc.id, sha256="sha-r", file_path="/tmp/d", is_current=True)
+    db.add(ver); db.commit(); db.refresh(ver)
+    db.add(models.RiskAssessment(
+        document_version_id=ver.id, risk_level="critical", score=100.0, rationale="x",
+        details={"engine": "risk_intelligence", "risk_level": "critical", "overall_risk_score": 100.0,
+                 "borrower_alerts": ["a"], "warnings": [], "risk_factors": ["HIGH_INTEREST"]},
+    ))
+    db.commit()
+    doc_id = doc.id
+    db.close()
+
+    # /risks exposes the LEGACY level, but preserves the intelligence level in details.
+    risks = client.get("/risks").json()
+    assert risks and risks[0]["risk_level"] == "DANGEROUS"
+    assert risks[0]["details"]["risk_level"] == "critical"
+
+    # /alerts also exposes the legacy level.
+    alerts = client.get(f"/documents/{doc_id}/alerts").json()
+    assert alerts["risk_level"] == "DANGEROUS"
+    assert alerts["borrower_alerts"] == ["a"]
+
+    # Filter accepts the legacy value (matches the stored intelligence level)...
+    assert len(client.get("/risks", params={"risk_level": "DANGEROUS"}).json()) == 1
+    # ...and still accepts the internal value.
+    assert len(client.get("/risks", params={"risk_level": "critical"}).json()) == 1
+    # A non-matching legacy value returns nothing.
+    assert client.get("/risks", params={"risk_level": "SAFE"}).json() == []
+
+
+def test_crawl_api_key_auth(tmp_path, monkeypatch):
+    """POST /crawl is protected by an optional API key; GET endpoints stay open."""
+    db_file = tmp_path / "test_auth.db"
+    db_session = setup_in_memory_db(f"sqlite:///{db_file}")
+
+    from fastapi.testclient import TestClient
+    import api.main as api_main
+    from database import models  # noqa: F401 — ensure tables are registered
+
+    db_session.init_db()
+    client = TestClient(api_main.app)
+
+    # Never actually spawn a crawler subprocess during the test.
+    monkeypatch.setattr(api_main.subprocess, "Popen", lambda *a, **k: None)
+    monkeypatch.setattr(api_main.subprocess, "run", lambda *a, **k: None)
+
+    payload = {"start_url": "https://example.com", "max_pages": 1, "background": True}
+
+    # 1. API_KEY not configured → development behavior preserved (no auth required).
+    monkeypatch.delenv("API_KEY", raising=False)
+    assert client.post("/crawl", json=payload).status_code == 200
+
+    # 2. API_KEY configured → missing header is rejected.
+    monkeypatch.setenv("API_KEY", "secret-key")
+    assert client.post("/crawl", json=payload).status_code == 401
+
+    # 3. Wrong key is rejected.
+    assert client.post("/crawl", json=payload, headers={"X-API-Key": "wrong"}).status_code == 401
+
+    # 4. Correct key is accepted.
+    assert client.post("/crawl", json=payload, headers={"X-API-Key": "secret-key"}).status_code == 200
+
+    # 5. Only /crawl is protected — GET endpoints remain open even with API_KEY set.
+    assert client.get("/documents").status_code == 200
+
+
+def test_health_liveness_readiness(tmp_path):
+    """Liveness is dependency-free (always 200); readiness gates on the DB."""
+    db_file = tmp_path / "test_health.db"
+    db_session = setup_in_memory_db(f"sqlite:///{db_file}")
+
+    from fastapi.testclient import TestClient
+    import api.main as api_main
+
+    db_session.init_db()
+    client = TestClient(api_main.app)
+
+    live = client.get("/health/live")
+    assert live.status_code == 200 and live.json()["status"] == "alive"
+
+    ready = client.get("/health/ready")
+    assert ready.status_code == 200  # DB reachable → ready (qdrant best-effort)
+    body = ready.json()
+    assert body["status"] == "ready"
+    assert body["checks"]["database"] == "ok"
+
+    # Existing /health still works (backward compatible).
+    assert client.get("/health").json()["status"] == "ok"

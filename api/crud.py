@@ -10,6 +10,38 @@ from crawler.utils import normalize_url
 from database import models
 
 
+# ── Legacy ↔ Intelligence risk-level compatibility (public API boundary only) ──
+# The pipeline stores the richer Intelligence taxonomy (safe/low/medium/high/
+# critical) in ``RiskAssessment.risk_level`` and the full breakdown in ``details``.
+# The public API historically exposed the legacy 4-level taxonomy, so we translate
+# *only* at the API boundary — the internal taxonomy stays untouched in the DB and
+# in each row's ``details`` (which still carries the intelligence ``risk_level``).
+_INTELLIGENCE_TO_LEGACY = {
+    "safe": "SAFE", "low": "CAUTION", "medium": "RISKY", "high": "DANGEROUS", "critical": "DANGEROUS",
+}
+_LEGACY_TO_INTELLIGENCE = {
+    "SAFE": ["safe"], "CAUTION": ["low"], "RISKY": ["medium"], "DANGEROUS": ["high", "critical"],
+}
+
+
+def to_legacy_risk_level(value):
+    """Map an internal Intelligence risk level to the legacy public level. Values
+    already in the legacy taxonomy (or unknown) pass through unchanged (idempotent)."""
+    if value is None:
+        return value
+    return _INTELLIGENCE_TO_LEGACY.get(str(value).strip().lower(), value)
+
+
+def risk_level_filter_candidates(value: str) -> list[str]:
+    """Stored-value candidates for a ``risk_level`` query filter. A legacy value
+    expands to the internal level(s) it represents (plus itself, for any legacy-era
+    rows); an internal value matches as-is — so both vocabularies keep working."""
+    key = str(value).strip().upper()
+    if key in _LEGACY_TO_INTELLIGENCE:
+        return _LEGACY_TO_INTELLIGENCE[key] + [value]
+    return [value]
+
+
 def seed_registry(db: Session) -> int:
     created = 0
     for institution_config in load_registry():
@@ -71,7 +103,8 @@ def list_clauses(db: Session, limit: int = 100, clause_type: str | None = None):
 def list_risks(db: Session, limit: int = 100, risk_level: str | None = None):
     query = db.query(models.RiskAssessment).order_by(models.RiskAssessment.score.desc().nullslast())
     if risk_level:
-        query = query.filter(models.RiskAssessment.risk_level == risk_level)
+        # Accept both legacy and intelligence filter values (backward compatible).
+        query = query.filter(models.RiskAssessment.risk_level.in_(risk_level_filter_candidates(risk_level)))
     return query.limit(limit).all()
 
 

@@ -8,9 +8,17 @@ __pycache__/
 venv/
 env/
 
-# Environment
+# Environment (never commit real secrets; DO keep the example template)
 .env
 .env.*
+!.env.example
+
+# Backups / DB dumps (sensitive — never commit)
+backups/
+
+# Validation harness generated artifacts
+validation/_run/
+validation/_qa/
 
 # Pytest
 .pytest_cache/
