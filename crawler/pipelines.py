@@ -20,9 +20,16 @@ from crawler.extractor import extract_pdf
 from crawler.fingerprint import file_sha256, text_fingerprint
 from crawler.language_detection import detect_language
 from crawler.mime_utils import verify_mime
-from crawler.ocr import ocr_pdf
+from crawler.ocr import extract_document, ocr_pdf
 from crawler.risk.engine import assess_risk
 from crawler.financial.engine import FinancialExtractor
+# Intelligence engines (Phase 10 integration). These replace the legacy
+# clause/financial/risk execution in the pipeline; the legacy imports above are
+# retained for backward compatibility (tests/_extract_merged_clauses still use them).
+from crawler.clauses.intelligence import ClauseIntelligenceEngine
+from crawler.financial.intelligence import FinancialIntelligenceEngine
+from crawler.risk.intelligence import RiskIntelligenceEngine
+from crawler.graph.intelligence import KnowledgeGraphEngine
 from crawler.structured_logging import log_event
 from crawler.utils import get_domain, normalize_url
 from database import models
@@ -68,6 +75,9 @@ class _PdfAnalysis:
     classifications: List[dict]
     language: str
     verified_mime: str
+    # Structured OCR Intelligence output (Phase 10) — feeds the Clause/Financial/
+    # Risk/Knowledge-Graph chain. Carried alongside the legacy ``extraction``.
+    ocr_document: Any = None
 
 
 class DocumentPipeline:
@@ -102,6 +112,12 @@ class DocumentPipeline:
         # The classification engine is the gateway of the intelligence pipeline.
         # Shared (cached) instance so batch crawls pay no per-document setup cost.
         self.classification_engine = get_default_engine()
+        # Intelligence engines (Phase 10 integration). Stateless + config-cached, so
+        # one shared instance each serves the whole crawl with no per-document setup.
+        self.clause_engine = ClauseIntelligenceEngine()
+        self.financial_engine = FinancialIntelligenceEngine()
+        self.risk_engine = RiskIntelligenceEngine()
+        self.graph_engine = KnowledgeGraphEngine()
         # Incremental crawling: conditional-GET (ETag / Last-Modified) cache,
         # shared across this crawl and persisted on close.
         self.etag_cache = ETagCache()
@@ -416,9 +432,17 @@ class DocumentPipeline:
 
         extraction = extract_pdf(download.path)
         raw_text = extraction.raw_text
+
+        # OCR Intelligence (Phase 10, Task 1) — replaces the legacy ``ocr_pdf`` call.
+        # Produces the structured ``OcrDocument`` that feeds the Clause/Financial/
+        # Risk/Knowledge-Graph chain in ``_persist_intelligence``. For digital PDFs it
+        # reads the embedded text layer (no raster OCR); raster OCR runs only for
+        # scanned pages, mirroring the previous fallback policy.
+        ocr_document = self._run_ocr_intelligence(download.path)
+
         ocr_text = None
         if not raw_text or len(raw_text.strip()) < 300:
-            ocr_text = ocr_pdf(download.path)
+            ocr_text = (getattr(ocr_document, "body_text", "") or getattr(ocr_document, "full_text", "") or "").strip() or None
             if not ocr_text:
                 try:
                     record_ocr_failure("empty_or_failed")
@@ -465,6 +489,7 @@ class DocumentPipeline:
             classifications=[p.as_dict() for p in classification.products],
             language=doc_language,
             verified_mime=verified_mime,
+            ocr_document=ocr_document,
         )
 
     def _persist_version(
@@ -567,65 +592,85 @@ class DocumentPipeline:
         version: models.DocumentVersion,
         analysis: _PdfAnalysis,
     ):
-        """Persist clauses, financial fields, risk and vectors (single transaction)."""
-        clauses = self._extract_merged_clauses(analysis)
-        for clause_result in clauses:
+        """Run and persist the Intelligence chain (Phase 10) in one transaction.
+
+        ``OcrDocument`` → Clause Intelligence → Financial Intelligence → Risk
+        Intelligence, plus the Knowledge Graph (Clause + Financial + Risk + OCR +
+        Classification). Each engine's structured output is mapped onto the existing
+        ``Clause`` / ``FinancialField`` / ``RiskAssessment`` tables (rich detail in
+        the JSON ``extras`` / ``details`` columns) so every existing API endpoint
+        keeps working, and the graph is stored in the additive ``knowledge_graphs``
+        table. Engines are defensive and wrapped, so a bad document degrades to an
+        empty result rather than aborting the item.
+        """
+        reference = document.url or str(version.id)
+        doc_type = document.document_type or "UNKNOWN"
+
+        # 1. Clause Intelligence — consumes the structured OcrDocument (Task 2).
+        clause_document = self._safe_engine(
+            lambda: self.clause_engine.analyze(analysis.ocr_document, document_type=doc_type, reference=reference)
+        )
+        clauses = list(getattr(clause_document, "clauses", []) or [])
+        for clause in clauses:
             self.db.add(
                 models.Clause(
                     document_version_id=version.id,
-                    clause_type=clause_result.get("type"),
-                    matched_text=clause_result.get("text") or "",
-                    confidence=clause_result.get("confidence"),
-                    page_number=clause_result.get("page"),
-                    extras={key: value for key, value in clause_result.items() if key not in {"type", "text", "confidence", "page"}},
+                    clause_type=self._enum_value(getattr(clause, "clause_type", None), "UNKNOWN"),
+                    matched_text=(getattr(clause, "original_text", "") or getattr(clause, "normalized_text", "") or "")[:20000],
+                    confidence=getattr(clause, "confidence", None),
+                    page_number=getattr(clause, "source_page", None),
+                    extras=self._clause_extras(clause),
                 )
             )
         self.db.flush()
 
-        # Financial extraction (page-aware when pages exist)
-        financials: List[dict] = []
-        try:
-            fe = FinancialExtractor()
-            if analysis.extraction.pages:
-                financials = fe.extract_from_pages(analysis.extraction.pages)
-            else:
-                financials = fe.extract_from_pages(
-                    [{"page_number": None, "text": analysis.text_for_analysis}]
-                )
-        except Exception:
-            financials = []
-
-        for fin in financials:
+        # 2. Financial Intelligence — consumes the ClauseDocument (Task 3).
+        financial_document = self._safe_engine(
+            lambda: self.financial_engine.analyze(clause_document, document_type=doc_type, reference=reference)
+        )
+        fields = list(getattr(financial_document, "fields", []) or [])
+        for fin in fields:
+            field_name = self._enum_value(getattr(fin, "field_type", None), "UNKNOWN")
             self.db.add(
                 models.FinancialField(
                     document_version_id=version.id,
-                    field_name=fin.get("field_name"),
-                    value=fin.get("value"),
-                    unit=fin.get("unit"),
-                    confidence=fin.get("confidence"),
-                    matched_text=fin.get("matched_text"),
-                    page_number=fin.get("source_page"),
-                    extras={k: v for k, v in fin.items() if k not in {"field_name", "value", "unit", "confidence", "matched_text", "source_page"}},
+                    field_name=field_name,
+                    value=getattr(fin, "normalized_value", None),
+                    unit=getattr(fin, "unit", None),
+                    confidence=getattr(fin, "confidence", None),
+                    matched_text=self._financial_matched_text(fin),
+                    page_number=getattr(fin, "source_page", None),
+                    extras=self._financial_extras(fin),
                 )
             )
             try:
-                record_extraction_count(fin.get("field_name") or "unknown")
+                record_extraction_count(field_name or "unknown")
             except Exception:
                 pass
         self.db.flush()
 
-        # Assess combined risk using clauses and financials
-        risk = assess_risk(clauses, financials)
+        # 3. Risk Intelligence — consumes Clause + Financial (Task 4).
+        risk_document = self._safe_engine(
+            lambda: self.risk_engine.analyze(
+                clause_document, financial_document, document_type=doc_type, reference=reference
+            )
+        )
+        risk_details = self._risk_details(risk_document)
         self.db.add(
             models.RiskAssessment(
                 document_version_id=version.id,
-                risk_level=risk.get("risk_level") or risk.get("level"),
-                score=risk.get("overall_risk_score") or risk.get("score"),
-                rationale=risk.get("rationale"),
-                details=risk,
+                risk_level=risk_details["risk_level"],
+                score=risk_details["overall_risk_score"],
+                rationale=risk_details.get("rationale"),
+                details=risk_details,
             )
         )
         self.db.flush()
+
+        # 4. Knowledge Graph — Clause + Financial (+ OCR/Classification/Risk) (Task 5/6).
+        self._persist_knowledge_graph(
+            document, version, analysis, clause_document, financial_document, risk_document, reference
+        )
 
         indexed_vectors = 0
         try:
@@ -650,7 +695,171 @@ class DocumentPipeline:
                 details={"document_id": document.id, "version_id": version.id, "error": str(exc)},
                 commit=False,
             )
-        return risk, indexed_vectors
+        return risk_details, indexed_vectors
+
+    # ── Intelligence integration helpers (Phase 10) ──────────────────────────
+
+    def _run_ocr_intelligence(self, path):
+        """Run the OCR Intelligence engine, degrading to an empty document on error
+        (the engine is itself defensive; this is belt-and-suspenders)."""
+        try:
+            return extract_document(str(path))
+        except Exception as exc:  # pragma: no cover - extract_document is defensive
+            logger.warning("OCR Intelligence failed for %s: %s", path, exc)
+            from crawler.ocr import OcrDocument, PdfKind
+
+            return OcrDocument(status="error", pdf_kind=PdfKind.CORRUPTED, page_count=0, metadata={"error": str(exc)})
+
+    @staticmethod
+    def _safe_engine(fn):
+        """Run an intelligence engine call defensively (engines never crash, but a
+        bad call must never abort the item)."""
+        try:
+            return fn()
+        except Exception as exc:
+            logger.warning("Intelligence engine step failed: %s", exc)
+            return None
+
+    @staticmethod
+    def _enum_value(obj, default=""):
+        if obj is None:
+            return default
+        value = getattr(obj, "value", None)
+        return str(value) if value is not None else (str(obj) or default)
+
+    @staticmethod
+    def _to_dicts(items):
+        out = []
+        for item in items or []:
+            try:
+                out.append(item.to_dict())
+            except Exception:
+                continue
+        return out
+
+    @classmethod
+    def _clause_extras(cls, clause) -> dict:
+        return {
+            "engine": "clause_intelligence",
+            "clause_id": getattr(clause, "clause_id", None),
+            "normalized_text": getattr(clause, "normalized_text", None),
+            "heading": getattr(clause, "heading", None),
+            "reasoning": getattr(clause, "reasoning", None),
+            "path": getattr(clause, "path", None),
+            "source_pages": list(getattr(clause, "source_pages", []) or []),
+            "rbi_references": list(getattr(clause, "rbi_references", []) or []),
+            "extracted_values": dict(getattr(clause, "extracted_values", {}) or {}),
+            "relationships": cls._to_dicts(getattr(clause, "relationships", [])),
+            "evidence": cls._to_dicts(getattr(clause, "evidence", [])),
+        }
+
+    @staticmethod
+    def _financial_matched_text(fin) -> str:
+        evidence = getattr(fin, "evidence", None) or []
+        if evidence:
+            return getattr(evidence[0], "matched_text", "") or getattr(fin, "raw_value", "") or ""
+        return getattr(fin, "raw_value", "") or ""
+
+    @classmethod
+    def _financial_extras(cls, fin) -> dict:
+        return {
+            "engine": "financial_intelligence",
+            "field_id": getattr(fin, "field_id", None),
+            "raw_value": getattr(fin, "raw_value", None),
+            "currency": cls._enum_value(getattr(fin, "currency", None), None),
+            "value_kind": cls._enum_value(getattr(fin, "value_kind", None), None),
+            "basis": cls._enum_value(getattr(fin, "basis", None), None),
+            "annualized_value": getattr(fin, "annualized_value", None),
+            "derived": bool(getattr(fin, "derived", False)),
+            "reasoning": getattr(fin, "reasoning", None),
+            "source_clause": getattr(fin, "source_clause", None),
+            "evidence": cls._to_dicts(getattr(fin, "evidence", [])),
+        }
+
+    @classmethod
+    def _risk_details(cls, risk_document) -> dict:
+        """Map a RiskDocument onto a details dict that preserves the legacy keys the
+        ``/documents/{id}/alerts`` endpoint and tests expect (``risk_factors`` /
+        ``warnings`` / ``borrower_alerts`` / ``risk_level`` / ``overall_risk_score``)
+        while adding the full explainable intelligence output."""
+        if risk_document is None:
+            return {
+                "engine": "risk_intelligence", "risk_level": "safe", "overall_risk_score": 0.0,
+                "score": 0.0, "rationale": "", "risk_factors": [], "borrower_alerts": [],
+                "warnings": [], "risks": [], "summary": None, "validations": [],
+            }
+        level = cls._enum_value(getattr(risk_document, "risk_level", None), "safe")
+        score = float(getattr(risk_document, "overall_score", 0.0) or 0.0)
+        risks = list(getattr(risk_document, "risks", []) or [])
+        summary = getattr(risk_document, "summary", None)
+        borrower_alerts = list(getattr(summary, "recommended_attention", []) or []) if summary else []
+        warnings: List[str] = []
+        if summary:
+            warnings = list(getattr(summary, "important_disclosures", []) or []) + [
+                f"Missing disclosure: {m}" for m in (getattr(summary, "missing_disclosures", []) or [])
+            ]
+        return {
+            "engine": "risk_intelligence",
+            "risk_level": level,
+            "overall_risk_score": score,
+            "score": score,
+            "rationale": getattr(summary, "explanation", "") if summary else "",
+            "risk_factors": [cls._enum_value(getattr(r, "risk_type", None), "UNKNOWN") for r in risks],
+            "borrower_alerts": borrower_alerts,
+            "warnings": warnings,
+            "risks": cls._to_dicts(risks),
+            "summary": summary.to_dict() if summary is not None and hasattr(summary, "to_dict") else None,
+            "validations": cls._to_dicts(getattr(risk_document, "validations", [])),
+        }
+
+    def _persist_knowledge_graph(
+        self, document, version, analysis, clause_document, financial_document, risk_document, reference
+    ) -> int:
+        """Build and persist the Knowledge Graph for this version (additive table)."""
+        try:
+            graph = self.graph_engine.build(
+                classification=analysis.classification,
+                ocr=analysis.ocr_document,
+                clause=clause_document,
+                financial=financial_document,
+                risk=risk_document,
+                reference=reference,
+                document_type=document.document_type,
+            )
+            stats = graph.statistics
+            self.db.add(
+                models.KnowledgeGraph(
+                    document_version_id=version.id,
+                    node_count=stats.node_count,
+                    relationship_count=stats.relationship_count,
+                    schema_version=graph.schema_version,
+                    graph=graph.to_dict(),
+                )
+            )
+            self.db.flush()
+            log_event(
+                self.db,
+                "knowledge_graph_built",
+                "Knowledge graph persisted",
+                component="crawler.pipeline",
+                details={
+                    "document_id": document.id, "version_id": version.id,
+                    "nodes": stats.node_count, "edges": stats.relationship_count,
+                },
+                commit=False,
+            )
+            return stats.node_count
+        except Exception as exc:
+            log_event(
+                self.db,
+                "knowledge_graph_failure",
+                "Knowledge graph build/persist failed",
+                severity="WARNING",
+                component="crawler.pipeline",
+                details={"document_id": document.id, "version_id": version.id, "error": str(exc)},
+                commit=False,
+            )
+            return 0
 
     def _finalize(
         self,
@@ -671,7 +880,7 @@ class DocumentPipeline:
                 "version_id": version.id,
                 "document_type": document.document_type,
                 "product_type": document.product_type,
-                "risk_level": risk.get("level"),
+                "risk_level": risk.get("risk_level") or risk.get("level"),
                 "duplicate_of_version_id": version.duplicate_of_version_id,
                 "indexed_vectors": indexed_vectors,
             },

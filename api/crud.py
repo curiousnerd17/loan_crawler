@@ -157,6 +157,17 @@ def get_latest_risk_for_document(db: Session, document_id: int):
     )
 
 
+def get_latest_graph_for_document(db: Session, document_id: int):
+    """Most recent persisted Knowledge Graph for any version of a document."""
+    return (
+        db.query(models.KnowledgeGraph)
+        .join(models.DocumentVersion)
+        .filter(models.DocumentVersion.document_id == document_id)
+        .order_by(models.KnowledgeGraph.created_at.desc())
+        .first()
+    )
+
+
 def institution_coverage(db: Session, limit: int = 100):
     # returns basic coverage per institution: document counts and last crawl job
     rows = (

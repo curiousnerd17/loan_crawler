@@ -114,3 +114,43 @@ def test_api_endpoints_basic(monkeypatch, tmp_path):
     resp = client.get("/metrics")
     assert resp.status_code == 200
     assert "# HELP" in resp.text or resp.headers.get("content-type")
+
+
+def test_graph_endpoint(tmp_path):
+    """The additive /documents/{id}/graph endpoint returns the persisted Knowledge
+    Graph and 404s when absent — existing endpoints are unaffected."""
+    db_file = tmp_path / "test_graph_api.db"
+    db_session = setup_in_memory_db(f"sqlite:///{db_file}")
+
+    from fastapi.testclient import TestClient
+    import api.main as api_main
+    from database import models
+
+    db_session.init_db()
+    client = TestClient(api_main.app)
+
+    db = db_session.SessionLocal()
+    inst = models.Institution(name="Graph Bank", category="bank", institution_type="bank",
+                              domain="graphbank.example", homepage_url="https://graphbank.example")
+    db.add(inst); db.commit(); db.refresh(inst)
+    doc = models.Document(institution_id=inst.id, url="https://graphbank.example/k.pdf",
+                          normalized_url="https://graphbank.example/k.pdf", status="downloaded", downloaded=True)
+    db.add(doc); db.commit(); db.refresh(doc)
+    ver = models.DocumentVersion(document_id=doc.id, sha256="sha-g", file_path="/tmp/k.pdf", is_current=True)
+    db.add(ver); db.commit(); db.refresh(ver)
+    db.add(models.KnowledgeGraph(
+        document_version_id=ver.id, node_count=3, relationship_count=2, schema_version="1.0.0",
+        graph={"nodes": [{"id": "document:x"}], "relationships": [], "statistics": {}, "metadata": {}},
+    ))
+    db.commit()
+    doc_id = doc.id
+    db.close()
+
+    resp = client.get(f"/documents/{doc_id}/graph")
+    assert resp.status_code == 200
+    body = resp.json()
+    assert body["node_count"] == 3
+    assert body["relationship_count"] == 2
+    assert body["graph"]["nodes"][0]["id"] == "document:x"
+
+    assert client.get("/documents/999999/graph").status_code == 404

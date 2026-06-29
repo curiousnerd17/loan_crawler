@@ -150,6 +150,26 @@ def get_document(id: int, db: Session = Depends(get_db)):
     return document
 
 
+@app.get("/documents/{id}/graph")
+def document_graph(id: int, db: Session = Depends(get_db)):
+    """Latest persisted Knowledge Graph for a document (Phase 10 integration).
+
+    Additive endpoint — returns the serialized GraphDocument and summary counts, or
+    404 if the document has not been processed through the intelligence pipeline yet.
+    """
+    kg = crud.get_latest_graph_for_document(db, id)
+    if not kg:
+        raise HTTPException(status_code=404, detail="Knowledge graph not found")
+    return {
+        "document_id": id,
+        "document_version_id": kg.document_version_id,
+        "node_count": kg.node_count,
+        "relationship_count": kg.relationship_count,
+        "schema_version": kg.schema_version,
+        "graph": kg.graph,
+    }
+
+
 @app.get("/clauses", response_model=List[schemas.ClauseOut])
 def list_clauses(
     limit: int = Query(default=100, ge=1, le=1000),

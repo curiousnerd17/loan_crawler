@@ -124,6 +124,7 @@ class DocumentVersion(TimestampMixin, Base):
     clauses = relationship("Clause", back_populates="version", cascade="all, delete-orphan")
     risk_assessments = relationship("RiskAssessment", back_populates="version", cascade="all, delete-orphan")
     financial_fields = relationship("FinancialField", back_populates="version", cascade="all, delete-orphan")
+    knowledge_graphs = relationship("KnowledgeGraph", back_populates="version", cascade="all, delete-orphan")
 
 
 class ExtractedText(TimestampMixin, Base):
@@ -196,6 +197,29 @@ class RiskAssessment(TimestampMixin, Base):
     details = Column(JSON, nullable=True)
 
     version = relationship("DocumentVersion", back_populates="risk_assessments")
+
+
+class KnowledgeGraph(TimestampMixin, Base):
+    """Serialized Knowledge Graph for one document version (Phase 10 integration).
+
+    Additive table — the existing tables have no home for the graph's nodes/edges,
+    so the full ``GraphDocument.to_dict()`` is stored as JSON alongside summary
+    counts. One graph per version (each version is processed once)."""
+
+    __tablename__ = "knowledge_graphs"
+    __table_args__ = (
+        UniqueConstraint("document_version_id", name="uq_knowledge_graphs_version"),
+        Index("ix_knowledge_graphs_document_version", "document_version_id"),
+    )
+
+    id = Column(Integer, primary_key=True)
+    document_version_id = Column(Integer, ForeignKey("document_versions.id", ondelete="CASCADE"), nullable=False, index=True)
+    node_count = Column(Integer, nullable=False, default=0)
+    relationship_count = Column(Integer, nullable=False, default=0)
+    schema_version = Column(String(16), nullable=True)
+    graph = Column(JSON, nullable=True)
+
+    version = relationship("DocumentVersion", back_populates="knowledge_graphs")
 
 
 class CrawlJob(TimestampMixin, Base):

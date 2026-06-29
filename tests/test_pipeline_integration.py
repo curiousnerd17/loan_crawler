@@ -7,6 +7,7 @@ from sqlalchemy import create_engine
 from sqlalchemy.orm import sessionmaker
 
 import crawler.pipelines as pipelines
+from crawler.ocr import BoundingBox, OcrDocument, OcrPage, PageKind, PdfKind, TextBlock
 from database import session as db_session
 from database import models
 
@@ -18,67 +19,138 @@ def setup_in_memory_db():
     db_session.init_db()
 
 
-def test_pipeline_persists_financials_and_risk(tmp_path, monkeypatch):
+# A representative KFS — exercises clause, financial, risk and graph extraction.
+KFS_LINES = [
+    "KEY FACTS STATEMENT",
+    "1. Interest Rate: The rate of interest is 24% per annum.",
+    "2. Penal Interest: Penal charges of 3% per month apply on overdue amounts.",
+    "3. Processing Fee: A processing fee of Rs. 10,000 applies.",
+    "4. Foreclosure: Foreclosure charges of 4% of the outstanding principal apply.",
+    "5. Recovery: On default the lender may initiate recovery proceedings.",
+]
+
+
+def _ocr_document_from_lines(lines):
+    """Build a structured OcrDocument (one TextBlock per line) — what the OCR
+    Intelligence engine would return for a digital PDF."""
+    blocks = [
+        TextBlock(
+            text=line, confidence=1.0,
+            bbox=BoundingBox(0.0, i * 12.0, 400.0, i * 12.0 + 10.0),
+            page_number=1, reading_order=i,
+        )
+        for i, line in enumerate(lines)
+    ]
+    page = OcrPage(page_number=1, kind=PageKind.DIGITAL, width=600.0, height=800.0, text_blocks=blocks)
+    return OcrDocument(status="ok", pdf_kind=PdfKind.DIGITAL, page_count=1, pages=[page])
+
+
+def test_pipeline_persists_intelligence_outputs(tmp_path, monkeypatch):
+    """The pipeline runs the Intelligence chain (OCR → Clause → Financial → Risk →
+    Knowledge Graph) and persists every stage (Phase 10 integration)."""
     setup_in_memory_db()
 
-    # prepare fake download file path
     fake_file = tmp_path / "doc.pdf"
     fake_file.write_text("PDF_BINARY_PLACEHOLDER")
 
-    # monkeypatch functions inside pipelines module
-    monkeypatch.setattr(pipelines, "download_file", lambda url, **kwargs: SimpleNamespace(path=fake_file, file_size=1234, content_type="application/pdf", unchanged=False))
+    monkeypatch.setattr(
+        pipelines, "download_file",
+        lambda url, **kwargs: SimpleNamespace(path=fake_file, file_size=1234, content_type="application/pdf", unchanged=False),
+    )
 
-    # create a fake extraction with pages containing both clause and financial strings
-    ExtractionResult = pipelines.extract_pdf.__annotations__.get('return') if hasattr(pipelines.extract_pdf, '__annotations__') else None
-
-    fake_pages = [
-        {"page_number": 1, "text": "Interest Rate: 12%\nProcessing Fee: Rs. 1,000"},
-        {"page_number": 2, "text": "Prepayment charge: Rs. 5000\nRecovery clause applies."},
-    ]
+    raw = "\n".join(KFS_LINES)
 
     class FakeExtraction:
         def __init__(self):
-            self.raw_text = "\n".join(p['text'] for p in fake_pages)
-            self.page_count = len(fake_pages)
-            self.pages = fake_pages
+            self.raw_text = raw
+            self.page_count = 1
+            self.pages = [{"page_number": 1, "text": raw}]
             self.extraction_method = "fake"
 
     monkeypatch.setattr(pipelines, "extract_pdf", lambda path: FakeExtraction())
-    monkeypatch.setattr(pipelines, "ocr_pdf", lambda path: None)
+    # OCR Intelligence now feeds the chain — return the structured OcrDocument.
+    monkeypatch.setattr(pipelines, "extract_document", lambda path: _ocr_document_from_lines(KFS_LINES))
     monkeypatch.setattr(pipelines, "file_sha256", lambda path: "sha-test-123")
     monkeypatch.setattr(pipelines, "text_fingerprint", lambda text: "fp-test-123")
 
-    # Classification is now handled by the ClassificationEngine (the gateway of
-    # the intelligence pipeline). The real rule-based engine returns UNKNOWN for
-    # this synthetic text, which leaves the item-provided document_type intact —
-    # so no stubbing is needed here. This test focuses on financial/clause/risk
-    # persistence, not classification.
-
-    # run pipeline
     pipeline = pipelines.DocumentPipeline()
     pipeline.open_spider(None)
+    pipeline._process_pdf_item({"pdf": "http://example.com/doc.pdf", "document_type": "KFS"})
 
-    item = {"pdf": "http://example.com/doc.pdf", "document_type": "loan_agreement"}
-    pipeline._process_pdf_item(item)
-
-    # assert persisted rows
     db = pipeline.db
     doc = db.query(models.Document).first()
     assert doc is not None
     version = db.query(models.DocumentVersion).filter_by(document_id=doc.id).first()
     assert version is not None
 
-    fin_rows = db.query(models.FinancialField).filter_by(document_version_id=version.id).all()
-    assert any(f.field_name == 'processing_fee' for f in fin_rows)
-    assert any(f.field_name == 'prepayment_charge' or 'prepayment' in (f.field_name or '') for f in fin_rows)
-
+    # Clause Intelligence — canonical taxonomy + rich extras.
     clauses = db.query(models.Clause).filter_by(document_version_id=version.id).all()
-    assert len(clauses) >= 1
+    assert len(clauses) >= 3
+    clause_types = {c.clause_type for c in clauses}
+    assert {"INTEREST", "PENAL_INTEREST"} & clause_types
+    assert all((c.extras or {}).get("engine") == "clause_intelligence" for c in clauses)
 
+    # Financial Intelligence.
+    fins = db.query(models.FinancialField).filter_by(document_version_id=version.id).all()
+    field_names = {f.field_name for f in fins}
+    assert "INTEREST_RATE" in field_names
+    assert all((f.extras or {}).get("engine") == "financial_intelligence" for f in fins)
+
+    # Risk Intelligence — backward-compatible details keys preserved for /alerts.
     risks = db.query(models.RiskAssessment).filter_by(document_version_id=version.id).all()
     assert len(risks) == 1
     r = risks[0]
     assert r.details is not None
-    assert 'risk_factors' in r.details
-    assert 'warnings' in r.details
-    assert 'borrower_alerts' in r.details
+    for key in ("risk_factors", "warnings", "borrower_alerts", "risk_level", "overall_risk_score"):
+        assert key in r.details
+    assert r.risk_level in {"safe", "low", "medium", "high", "critical"}
+    assert r.details.get("engine") == "risk_intelligence"
+
+    # Knowledge Graph — persisted in the additive table.
+    graphs = db.query(models.KnowledgeGraph).filter_by(document_version_id=version.id).all()
+    assert len(graphs) == 1
+    assert graphs[0].node_count >= 1
+    assert "nodes" in (graphs[0].graph or {})
+
+    db.remove()
+
+
+def test_pipeline_degrades_on_unreadable_pdf(tmp_path, monkeypatch):
+    """A document OCR Intelligence cannot read must still complete (degraded), never
+    crash, and still persist a (possibly empty) risk row + knowledge graph."""
+    setup_in_memory_db()
+
+    fake_file = tmp_path / "bad.pdf"
+    fake_file.write_text("not a real pdf")
+
+    monkeypatch.setattr(
+        pipelines, "download_file",
+        lambda url, **kwargs: SimpleNamespace(path=fake_file, file_size=10, content_type="application/pdf", unchanged=False),
+    )
+
+    class FakeExtraction:
+        raw_text = ""
+        page_count = 0
+        pages: list = []
+        extraction_method = "fake"
+
+    monkeypatch.setattr(pipelines, "extract_pdf", lambda path: FakeExtraction())
+    # OCR Intelligence returns a corrupted document — the chain must degrade.
+    monkeypatch.setattr(
+        pipelines, "extract_document",
+        lambda path: OcrDocument(status="corrupted", pdf_kind=PdfKind.CORRUPTED, page_count=0),
+    )
+    monkeypatch.setattr(pipelines, "file_sha256", lambda path: "sha-bad")
+    monkeypatch.setattr(pipelines, "text_fingerprint", lambda text: None)
+
+    pipeline = pipelines.DocumentPipeline()
+    pipeline.open_spider(None)
+    pipeline._process_pdf_item({"pdf": "http://example.com/bad.pdf", "document_type": "KFS"})
+
+    db = pipeline.db
+    version = db.query(models.DocumentVersion).first()
+    assert version is not None
+    # Risk row still written (degraded), graph still built (at least a Document node).
+    assert db.query(models.RiskAssessment).filter_by(document_version_id=version.id).count() == 1
+    assert db.query(models.KnowledgeGraph).filter_by(document_version_id=version.id).count() == 1
+    db.remove()
