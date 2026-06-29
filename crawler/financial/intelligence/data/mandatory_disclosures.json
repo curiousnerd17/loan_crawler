@@ -1,0 +1,9 @@
+{
+  "_comment": "Mandatory financial disclosures per document type (audit M3). Mirrors the Clause Intelligence RBI-rules philosophy: a field is reported missing only if it is mandatory for THAT document's type and disclosed elsewhere in the loan — never merely because another document contains it. document_type keys align with the frozen Classification engine.",
+  "mandatory_fields": {
+    "KFS": ["LOAN_AMOUNT", "INTEREST_RATE", "APR", "PROCESSING_FEE", "EMI_AMOUNT", "PENAL_INTEREST", "FORECLOSURE_CHARGES", "PREPAYMENT_CHARGES"],
+    "MITC": ["INTEREST_RATE", "PENAL_INTEREST", "PROCESSING_FEE", "FORECLOSURE_CHARGES", "PREPAYMENT_CHARGES"],
+    "LOAN_AGREEMENT": ["INTEREST_RATE", "PENAL_INTEREST"],
+    "SANCTION_LETTER": ["LOAN_AMOUNT", "INTEREST_RATE", "EMI_AMOUNT", "PROCESSING_FEE"]
+  }
+}
