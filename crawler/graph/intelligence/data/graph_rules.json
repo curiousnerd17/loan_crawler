@@ -1,0 +1,97 @@
+{
+  "_comment": "Config-driven graph logic (requirement 6). NO graph logic is hardcoded in Python: node typing, every structural edge's relationship type, the mapping of each upstream (clause/financial/risk) relationship to a graph edge type, the cross-document edge types, and entity-resolution thresholds all live here. Edit this file to change graph policy. node_types.by_subtype keys are canonical upstream taxonomy values (ClauseType / FinancialFieldType); a value with no specialised mapping uses 'default'.",
+  "schema_version": "1.0.0",
+  "node_types": {
+    "clause": {
+      "default": "Clause",
+      "by_subtype": {
+        "COLLATERAL": "Collateral",
+        "SECURITY": "Collateral"
+      }
+    },
+    "financial": {
+      "default": "FinancialField",
+      "by_subtype": {
+        "INTEREST_RATE": "InterestRate",
+        "FLOATING_RATE": "InterestRate",
+        "FIXED_RATE": "InterestRate",
+        "APR": "InterestRate",
+        "EFFECTIVE_INTEREST_RATE": "InterestRate",
+        "PENAL_INTEREST": "Penalty",
+        "LATE_PAYMENT_CHARGES": "Penalty",
+        "PROCESSING_FEE": "Fee",
+        "DOCUMENTATION_CHARGES": "Fee",
+        "NACH_CHARGES": "Fee",
+        "ECS_CHARGES": "Fee",
+        "FORECLOSURE_CHARGES": "Charge",
+        "PREPAYMENT_CHARGES": "Charge",
+        "BOUNCE_CHARGES": "Charge",
+        "GST": "Charge",
+        "STAMP_DUTY": "Charge",
+        "INSURANCE_PREMIUM": "Charge",
+        "COLLECTION_CHARGES": "Charge",
+        "RECOVERY_CHARGES": "Charge",
+        "EMI_AMOUNT": "Repayment",
+        "EMI_COUNT": "Repayment",
+        "TENURE": "Repayment",
+        "MORATORIUM": "Repayment",
+        "REPAYMENT_AMOUNT": "Repayment"
+      }
+    },
+    "risk": {
+      "default": "Risk",
+      "by_subtype": {}
+    }
+  },
+  "structural_relationships": {
+    "document_institution": "issued_by",
+    "document_product": "has_product",
+    "product_institution": "belongs_to",
+    "document_clause": "has_clause",
+    "document_financial": "has_financial",
+    "document_risk": "has_risk",
+    "document_regulation": "references",
+    "financial_clause": "belongs_to",
+    "clause_regulation": "references",
+    "risk_clause": "derived_from",
+    "risk_financial": "derived_from",
+    "document_mandatory": "requires",
+    "document_entity": "mentions",
+    "version_of": "version_of",
+    "document_version": "contains",
+    "version_generated": "generated_from"
+  },
+  "relationship_maps": {
+    "clause": {
+      "depends_on": "depends_on",
+      "contradicts": "contradicts",
+      "references": "references",
+      "overrides": "supersedes",
+      "extends": "related_to"
+    },
+    "financial": {
+      "derived_from": "derived_from",
+      "calculated_from": "derived_from",
+      "conflicts_with": "contradicts",
+      "disclosed_in": "belongs_to",
+      "validated_against": "validated_by"
+    },
+    "risk": {
+      "related_to": "related_to",
+      "derived_from": "derived_from",
+      "escalates": "related_to",
+      "supported_by": "related_to",
+      "conflicts_with": "contradicts"
+    }
+  },
+  "cross_document": {
+    "version_supersedes": "supersedes",
+    "duplicate_document": "duplicates",
+    "link_duplicate_documents": true
+  },
+  "entity_resolution": {
+    "institution_duplicate_similarity": 0.9,
+    "flag_near_duplicates": true,
+    "institution_aliases": {}
+  }
+}
